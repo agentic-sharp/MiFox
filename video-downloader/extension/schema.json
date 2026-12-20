@@ -1,0 +1,18 @@
+[
+  {
+    "namespace": "mifoxFfmpeg",
+    "functions": [
+      {
+        "name": "downloadHls",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "videoUrl", "type": "string" },
+          { "name": "audioUrl", "type": "string", "optional": true },
+          { "name": "filename", "type": "string" },
+          { "name": "referer", "type": "string", "optional": true }
+        ]
+      }
+    ]
+  }
+]

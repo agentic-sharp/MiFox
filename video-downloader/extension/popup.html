@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: system-ui, sans-serif; width: 320px; margin: 0; padding: 12px; color: #1a1a1a; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .empty { font-size: 13px; color: #666; }
+    .item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #e5e5e5; }
+    .meta { min-width: 0; }
+    .title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .quality { font-size: 11px; color: #555; }
+    button { background: #ff7139; color: #fff; border: 0; border-radius: 4px; padding: 5px 10px; font-size: 12px; cursor: pointer; flex-shrink: 0; }
+    button.secondary { background: #555; }
+  </style>
+</head>
+<body>
+  <h1>MiFox Video Downloader</h1>
+  <div id="list" class="empty">Checking this tab...</div>
+  <script src="popup.js"></script>
+</body>
+</html>
