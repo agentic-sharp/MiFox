@@ -9,7 +9,10 @@
   - vendor and trademark strings
 
 - `update_branding.py`  
-  Build-time script. Run it against a Firefox source tree to rewrite the branding locale files and NSIS defines from the values in `product_name.py`.
+  Build-time script. Run it against a Firefox source tree to rewrite the branding locale files and NSIS defines from the values in `product_name.py`. The same run copies `video-downloader/` to `browser/extensions/mifox-video-downloader` and adds `"mifox-video-downloader"` to `DIRS` in `browser/extensions/moz.build`.
+
+- `video-downloader/`  
+  Source for the built-in video downloader. The Firefox build does not see it until `update_branding.py` installs it.
 
 ## How to use
 
@@ -23,6 +26,7 @@
 3. The script updates the branding files so that:
    - short / product name → **MiFox**
    - full name → **MiFox Browser**
+   - `browser/extensions/moz.build` lists `mifox-video-downloader`
 
 ## Notes
 
