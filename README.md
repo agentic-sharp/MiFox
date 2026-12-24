@@ -8,6 +8,7 @@ The Firefox source is a separate local clone in the sibling `firefox/` folder. B
 
 - `product_name.py` defines the short name `MiFox`, the full name `MiFox Browser`, and the vendor and trademark strings.
 - `update_branding.py` writes those names into a Firefox tree. It also copies `video-downloader/` to `browser/extensions/mifox-video-downloader` and adds that directory to `browser/extensions/moz.build`.
+- `pre-build.zsh` runs `update_branding.py` against the sibling `firefox/` folder.
 - `video-downloader/` is the built-in video downloader.
 
 ## Before a build
@@ -15,7 +16,7 @@ The Firefox source is a separate local clone in the sibling `firefox/` folder. B
 Edit files in this folder. Then apply them onto the Firefox clone:
 
 ```bash
-python3 /home/me/Documents/dev/MiFox/mifox/update_branding.py /home/me/Documents/dev/MiFox/firefox
+/home/me/Documents/dev/MiFox/mifox/pre-build.zsh
 ```
 
 You do not edit the copy inside `firefox/`, and you do not commit it.
@@ -30,7 +31,7 @@ MOZCONFIG="$PWD/mozconfig-desktop" ./mach run
 
 ## Newer Firefox
 
-Inside `firefox/`, pull from the Mozilla `upstream` remote. Then run `update_branding.py` again.
+Inside `firefox/`, pull from the Mozilla `upstream` remote. Then run `pre-build.zsh` again.
 
 ## Notes
 
