@@ -12,6 +12,29 @@
           { "name": "filename", "type": "string" },
           { "name": "referer", "type": "string", "optional": true }
         ]
+      },
+      {
+        "name": "downloadFile",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "url", "type": "string" },
+          { "name": "filename", "type": "string" },
+          { "name": "referer", "type": "string", "optional": true }
+        ]
+      },
+      {
+        "name": "downloadYoutube",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "sabrUrl", "type": "string" },
+          { "name": "ustreamerConfig", "type": "string" },
+          { "name": "videoJson", "type": "string" },
+          { "name": "audioJson", "type": "string" },
+          { "name": "filename", "type": "string" },
+          { "name": "ext", "type": "string" }
+        ]
       }
     ]
   }

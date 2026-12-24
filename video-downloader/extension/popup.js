@@ -8,7 +8,10 @@ async function init() {
 
   const videos = await browser.runtime.sendMessage({ type: "get-videos", tabId: tab.id });
   if (!videos || videos.length === 0) {
-    container.textContent = "No videos detected yet. Start playing a video and open this popup again.";
+    const onYouTube = /^https?:\/\/(?:www\.|m\.)?youtube\.com\//.test(tab.url || "");
+    container.textContent = onYouTube
+      ? "No video found on this page."
+      : "No videos detected yet. Start playing a video and open this popup again.";
     return;
   }
 
@@ -47,6 +50,8 @@ async function init() {
           title: v.title,
           height: v.height,
           kind: v.kind,
+          tabId: tab.id,
+          formatKey: v.formatKey,
         });
         btn.textContent = res ? "Started" : "Canceled";
         if (!res) btn.disabled = false;

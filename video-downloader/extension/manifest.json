@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "MiFox Video Downloader",
-  "version": "0.2.0",
-  "description": "Detect and download videos on Vimeo and other websites.",
+  "version": "0.4.0",
+  "description": "Detect and download videos on YouTube, Vimeo, and other websites.",
   "browser_specific_settings": {
     "gecko": {
       "id": "video-downloader@mifox.browser"
@@ -25,9 +25,19 @@
     }
   },
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["media-urls.js", "youtube-sabr.js", "background.js"]
   },
   "content_scripts": [
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": ["youtube-sabr.js", "content-youtube.js"],
+      "all_frames": false,
+      "run_at": "document_start"
+    },
     {
       "matches": ["*://*.vimeo.com/*"],
       "js": ["content-vimeo.js"],

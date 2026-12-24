@@ -1,0 +1,291 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SABR tests</title>
+<pre id="out"></pre>
+<script src="../extension/youtube-sabr.js"></script>
+<script>
+const lines = [];
+function check(name, ok) {
+  lines.push((ok ? "PASS " : "FAIL ") + name);
+  if (!ok) throw new Error(name);
+}
+function eq(name, actual, expected) {
+  check(name, actual === expected);
+}
+
+const S = MiFoxSabr;
+const AUDIO = {
+  itag: 140,
+  lastModified: "1753305147706878",
+  xtags: "ChEKBWFjb250EghvcmlnaW5hbAoNCgRsYW5nEgVlbi1VUw",
+  mime: 'audio/mp4; codecs="mp4a.40.2"',
+  contentLength: 2361882,
+  bitrate: 128000,
+  audioTrack: { displayName: "English (US) original", audioIsDefault: true, id: "en-US.4" },
+};
+const VIDEO = {
+  itag: 137,
+  lastModified: "1753981445661427",
+  xtags: "",
+  mime: 'video/mp4; codecs="avc1.640028"',
+  contentLength: 34887288,
+  width: 1080,
+  height: 1920,
+  bitrate: 1971557,
+  qualityLabel: "1080p",
+};
+const REQUEST = "0a189001800f9801b808b80180a4e803e001a01f900201c002002a0358595a82013c088c0110fe9b8cd4f2d38e031a2e4368454b4257466a6232353045676876636d6c6e6157356862416f4e436752735957356e4567566c6269315655778a010c08890110f3c58b88cae78e039a01041a02636b";
+
+try {
+  const body = S.buildRequest({
+    playerMs: 4000,
+    ustreamer: S.hexToBytes("58595a"),
+    video: VIDEO,
+    audio: AUDIO,
+    tracks: [],
+    cookie: S.hexToBytes("636b"),
+  });
+  eq("request bytes", S.bytesToHex(body), REQUEST);
+
+  const muxedBody = S.buildRequest({
+    playerMs: 4000,
+    ustreamer: S.hexToBytes("58595a"),
+    video: VIDEO,
+    audio: null,
+    tracks: [],
+  });
+  check("muxed request omits audio", muxedBody.length < body.length);
+
+  const ust = S.decodeUstreamer("YWI");
+  eq("ustreamer length", ust.length, 2);
+  eq("ustreamer a", ust[0], 97);
+  eq("ustreamer b", ust[1], 98);
+  const safe = S.decodeUstreamer("YWI_");
+  eq("ustreamer url-safe", safe.length, 3);
+
+  // UMP sizes: 1-byte, 2-byte, 3-byte, and 5-byte forms.
+  const ump = new Uint8Array([
+    20, 3, 1, 2, 3,
+    129, 2, 1, 9,
+    192, 0, 1, 1, 4,
+    240, 5, 0, 0, 0, 5, 7, 7, 7, 7, 7,
+  ]);
+  const parts = S.parseUmp(ump);
+  eq("ump count", parts.length, 4);
+  eq("ump type0", parts[0].type, 20);
+  eq("ump size0", parts[0].payload.length, 3);
+  eq("ump type1", parts[1].type, 129);
+  eq("ump size1", parts[1].payload[0], 9);
+  eq("ump type2", parts[2].type, 8192);
+  eq("ump size2", parts[2].payload[0], 4);
+  eq("ump type3", parts[3].type, 5);
+  eq("ump size3", parts[3].payload.length, 5);
+
+  const header = S.readMediaHeader(S.hexToBytes(
+    "080718890120f3c58b88cae78e0330644000480258b81760e8077004"
+  ));
+  eq("header itag", header.itag, 137);
+  eq("header lmt", header.lastModified, "1753981445661427");
+  eq("header start", header.start, 100);
+  eq("header seq", header.sequence, 2);
+  eq("header startMs", header.startMs, 3000);
+  eq("header dur", header.durationMs, 1000);
+  eq("header init", header.isInit, false);
+
+  const track = S.createTrack({
+    itag: 137,
+    lastModified: "1753981445661427",
+    xtags: "",
+    contentLength: 200,
+  });
+  function mediaPart(type, payload) {
+    const out = [type, payload.length];
+    for (let i = 0; i < payload.length; i++) out.push(payload[i]);
+    return out;
+  }
+  const headerBytes = Array.from(S.hexToBytes(
+    "080718890120f3c58b88cae78e0330644000480258b81760e8077004"
+  ));
+  const response = new Uint8Array(
+    mediaPart(20, headerBytes).concat(mediaPart(21, [7, 10, 11, 12, 13]), mediaPart(22, [7]))
+  );
+  const consumed = S.consumeResponse([track], response);
+  eq("writes", consumed.writes.length, 1);
+  eq("write start", consumed.writes[0].start, 100);
+  eq("hole stays open", track.contiguous, 0);
+  eq("one timed segment", track.segs.length, 1);
+
+  const head = S.createTrack({ itag: 137, lastModified: "1753981445661427", xtags: "", contentLength: 8 });
+  const initBytes = [0x08, 0x07, 0x18, 0x89, 0x01, 0x20, 0x00, 0x40, 0x01, 0x70, 0x04];
+  const initResp = new Uint8Array(
+    mediaPart(20, initBytes).concat(mediaPart(21, [7, 1, 2, 3, 4]), mediaPart(22, [7]))
+  );
+  // lastModified in this handmade header is 0, so give the track the same id.
+  head.fmt.lastModified = "0";
+  const initResult = S.consumeResponse([head], initResp);
+  eq("init written", initResult.writes.length, 1);
+  eq("init contiguous", head.contiguous, 4);
+  eq("init excluded from time range", head.segs.length, 0);
+
+  const early = S.createTrack(Object.assign({}, VIDEO, { contentLength: 1000 }));
+  const late = S.createTrack(Object.assign({}, AUDIO, { contentLength: 1000 }));
+  early.segs.push({ sequence: 1, startMs: 0, durationMs: 4000 });
+  early.contiguous = 10;
+  late.segs.push({ sequence: 1, startMs: 0, durationMs: 9000 });
+  late.contiguous = 1000;
+  eq("player time is the unfinished frontier", S.playerTimeMs([early, late]), 4000);
+  early.contiguous = 1000;
+  eq("both finished is zero", S.playerTimeMs([early, late]), 0);
+  early.contiguous = 10;
+  late.contiguous = 10;
+  late.segs[0].durationMs = 3000;
+  eq("minimum of two unfinished frontiers", S.playerTimeMs([early, late]), 3000);
+
+  const hole = S.createTrack({ itag: 1, lastModified: "1", xtags: "", contentLength: 200 });
+  S.consumeResponse([hole], new Uint8Array(
+    mediaPart(20, [0x08, 0x01, 0x18, 0x01, 0x20, 0x01, 0x30, 0x64, 0x70, 0x32]).concat(
+      mediaPart(21, [1].concat(new Array(50).fill(7))),
+      mediaPart(22, [1])
+    )
+  ));
+  eq("gap contiguous", hole.contiguous, 0);
+  S.consumeResponse([hole], new Uint8Array(
+    mediaPart(20, [0x08, 0x02, 0x18, 0x01, 0x20, 0x01, 0x30, 0x00, 0x70, 0x64]).concat(
+      mediaPart(21, [2].concat(new Array(100).fill(8))),
+      mediaPart(22, [2])
+    )
+  ));
+  eq("filled from zero", hole.contiguous, 150);
+
+  const other = S.createTrack({ itag: 140, lastModified: "9", xtags: "aa", contentLength: 10 });
+  const ignored = S.consumeResponse([other], response);
+  eq("different itag is ignored", ignored.writes.length, 0);
+
+  const fixture = "Vw=function(a,b,c,e,f){var h=b^a;var z=1}(a^14)>>3==2&&(m=g.EI(1,h^8863,m,c)),k=[]);h=Vw(f^6312,f^6936,c);";
+  const found = S.discoverSabrCall(fixture);
+  eq("discover name", found.funcName, "EI");
+  eq("discover arg", found.bArg, 8495);
+  check("discover miss", S.discoverSabrCall("g.Sa(url);ha(16,7728,c)") === null);
+  const ambiguous = "Vw=function(a,b){return 1}Other=function(a,b){return 2}(m=g.EI(1,h^8863,m,c));Vw(f^6312,f^6936,c);";
+  check("nearest function required", S.discoverSabrCall(ambiguous) === null);
+
+  const drc = {
+    itag: 140,
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    contentLength: 2361882,
+    isDrc: true,
+    xtags: "ChEKBWFjb250EghvcmlnaW5hbAoICgNkcmMSATEKDQoEbGFuZxIFZW4tVVM",
+    audioTrack: { displayName: "English (US) original", audioIsDefault: true },
+  };
+  const plain = Object.assign({}, AUDIO);
+  const vb = {
+    itag: 140,
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    contentLength: 2362216,
+    xtags: "ChEKBWFjb250EghvcmlnaW5hbAoNCgRsYW5nEgVlbi1VUwoHCgJ2YhIBMQ",
+    audioTrack: { displayName: "English (US) original", audioIsDefault: true },
+  };
+  const low = {
+    itag: 139,
+    mime: 'audio/mp4; codecs="mp4a.40.2"',
+    contentLength: 100,
+    bitrate: 48000,
+    xtags: "",
+    audioTrack: { displayName: "English (US) original", audioIsDefault: true },
+  };
+  const webm = {
+    itag: 251,
+    mime: 'audio/webm; codecs="opus"',
+    contentLength: 1885732,
+    bitrate: 120000,
+    xtags: "ChEKBWFjb250EghvcmlnaW5hbAoNCgRsYW5nEgVlbi1VUw",
+    audioTrack: { displayName: "English (US) original", audioIsDefault: true },
+  };
+  const picked = S.selectAudio([drc, vb, low, webm, plain], VIDEO);
+  eq("picks plain original aac", picked.contentLength, 2361882);
+  const webmVideo = Object.assign({}, VIDEO, { mime: 'video/webm; codecs="vp9"' });
+  eq("webm audio itag", S.selectAudio([plain, webm], webmVideo).itag, 251);
+
+  const snap = {
+    title: "Example - YouTube",
+    sabrUrl: "https://example.test/videoplayback?sabr=1&n=deciphered",
+    ustreamerConfig: "YWI",
+    formats: [
+      VIDEO,
+      {
+        itag: 18,
+        mime: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+        contentLength: 50,
+        width: 360,
+        height: 640,
+        bitrate: 10,
+        lastModified: "8",
+        xtags: "",
+        qualityLabel: "360p",
+        url: "https://example.test/file",
+      },
+      plain,
+    ],
+  };
+  const rows = S.listFormats(snap);
+  eq("lists two videos", rows.length, 2);
+  eq("quality number is the label", rows[0].height, 1080);
+  eq("title cleaned", rows[0].title, "Example");
+  check("quality text", rows[0].quality.indexOf("1080p") === 0);
+  eq("second is 360", rows[1].height, 360);
+
+  const adaptive = S.planDownload(snap, S.formatKey(VIDEO));
+  eq("adaptive has audio", adaptive.audio.itag, 140);
+  eq("adaptive uses sabr", adaptive.directUrl, "");
+  const direct = S.planDownload(snap, S.formatKey(snap.formats[1]));
+  eq("muxed uses its own url", direct.directUrl, "https://example.test/file");
+  eq("muxed has no separate audio", direct.audio, null);
+  eq("safe base", S.safeBase("A/B - YouTube"), "A_B");
+  eq("portrait label not height", S.qualityNumber(VIDEO), 1080);
+
+  const tagged = S.withRequestNumber("https://example.test/videoplayback?sabr=1&n=abc", 3);
+  const parsed = new URL(tagged);
+  eq("rn", parsed.searchParams.get("rn"), "3");
+  eq("n preserved", parsed.searchParams.get("n"), "abc");
+  eq("sabr preserved", parsed.searchParams.get("sabr"), "1");
+  const replaced = S.withRequestNumber("https://example.test/videoplayback?rn=1&n=abc#part", 4);
+  const parsedReplaced = new URL(replaced);
+  eq("rn replaced", parsedReplaced.searchParams.get("rn"), "4");
+  eq("hash kept off the query", parsedReplaced.hash, "#part");
+  eq(
+    "rn query string",
+    replaced,
+    "https://example.test/videoplayback?n=abc&rn=4#part"
+  );
+
+  check("cap grows with size", S.requestCap([S.createTrack(VIDEO)]) > 8);
+
+  const finished = S.createTrack(Object.assign({}, AUDIO, { contentLength: 4 }));
+  finished.segs.push({ sequence: 1, startMs: 0, durationMs: 1000 });
+  finished.contiguous = 4;
+  const pending = S.createTrack(Object.assign({}, VIDEO, { contentLength: 100 }));
+  pending.segs.push({ sequence: 1, startMs: 0, durationMs: 500 });
+  pending.contiguous = 1;
+  const withRanges = S.buildRequest({
+    playerMs: S.playerTimeMs([pending, finished]),
+    ustreamer: S.hexToBytes("58595a"),
+    video: VIDEO,
+    audio: AUDIO,
+    tracks: [pending, finished],
+  });
+  const withoutRanges = S.buildRequest({
+    playerMs: 0,
+    ustreamer: S.hexToBytes("58595a"),
+    video: VIDEO,
+    audio: AUDIO,
+    tracks: [],
+  });
+  check("finished track still reports its range", withRanges.length > withoutRanges.length);
+  eq("playhead stays on the unfinished track", S.playerTimeMs([pending, finished]), 500);
+
+  lines.push("ALL PASS");
+} catch (err) {
+  lines.push("ERROR " + err.message);
+}
+document.getElementById("out").textContent = lines.join("\n");
+</script>

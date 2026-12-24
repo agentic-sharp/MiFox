@@ -34,16 +34,54 @@ function parseAttrs(str) {
   return attrs;
 }
 
+function cleanTitle(title) {
+  return (title || "video").replace(/\s+(on|[-|])\s+Vimeo$/i, "").trim() || "video";
+}
+
+async function titleFor(tabId, fallback) {
+  try {
+    const tab = await browser.tabs.get(tabId);
+    if (tab && tab.title) return cleanTitle(tab.title);
+  } catch (_) {}
+  return fallback || "video";
+}
+
+function codecLabelFrom(codecs) {
+  const c = codecs || "";
+  if (c.includes("avc1")) return "H.264";
+  if (c.includes("av01")) return "AV1";
+  if (c.includes("hev1") || c.includes("hvc1")) return "HEVC";
+  if (c.includes("vp09") || c.includes("vp9")) return "VP9";
+  return "HLS";
+}
+
 async function parseHlsMaster(tabId, masterUrl, fallbackTitle, referer) {
   const seen = getSeen(tabId);
   if (seen.has(masterUrl)) return;
   seen.add(masterUrl);
 
   try {
-    const resp = await fetch(masterUrl, { credentials: "include" });
+    const headers = {};
+    if (referer) headers.Referer = referer;
+    const resp = await fetch(masterUrl, { credentials: "include", headers });
     if (!resp.ok) return;
     const text = await resp.text();
-    if (!text.includes("#EXT-X-STREAM-INF")) return;
+    const title = await titleFor(tabId, fallbackTitle || "video");
+
+    if (!text.includes("#EXT-X-STREAM-INF")) {
+      if (text.includes("#EXTINF")) {
+        addVideo(tabId, {
+          url: masterUrl,
+          referer,
+          title,
+          quality: "HLS",
+          height: 0,
+          kind: "hls",
+          dedupeKey: `hls:${masterUrl}`,
+        });
+      }
+      return;
+    }
 
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const audioByGroup = {};
@@ -59,14 +97,6 @@ async function parseHlsMaster(tabId, masterUrl, fallbackTitle, referer) {
       }
     }
 
-    let title = fallbackTitle || "video";
-    try {
-      const tab = await browser.tabs.get(tabId);
-      if (tab && tab.title) {
-        title = tab.title.replace(/\s+(on|[-|])\s+Vimeo$/i, "").trim() || title;
-      }
-    } catch (_) {}
-
     for (let i = 0; i < lines.length; i++) {
       if (!lines[i].startsWith("#EXT-X-STREAM-INF:")) continue;
       const attrs = parseAttrs(lines[i].slice("#EXT-X-STREAM-INF:".length));
@@ -77,14 +107,7 @@ async function parseHlsMaster(tabId, masterUrl, fallbackTitle, referer) {
       const audioUrl = attrs.AUDIO ? audioByGroup[attrs.AUDIO] : undefined;
       const res = attrs.RESOLUTION || "";
       const height = res.includes("x") ? parseInt(res.split("x")[1], 10) || 0 : 0;
-      const codecs = attrs.CODECS || "";
-      const codecLabel = codecs.includes("avc1")
-        ? "H.264"
-        : codecs.includes("av01")
-        ? "AV1"
-        : codecs.includes("hev1") || codecs.includes("hvc1")
-        ? "HEVC"
-        : "HLS";
+      const codecLabel = codecLabelFrom(attrs.CODECS || "");
       const codecTag = codecLabel === "HLS" ? "mp4 file" : `${codecLabel} codec in mp4 file`;
       const quality = height ? `${height}p (${codecTag})` : codecTag;
 
@@ -96,7 +119,7 @@ async function parseHlsMaster(tabId, masterUrl, fallbackTitle, referer) {
         quality,
         height,
         kind: "hls",
-        dedupeKey: `hls:${height}:${codecLabel}`,
+        dedupeKey: `hls:${height}:${codecLabel}:${masterUrl}`,
       });
     }
   } catch (e) {
@@ -120,6 +143,7 @@ async function fetchVimeoConfig(tabId, configUrl, referer) {
         if (!p.url) continue;
         addVideo(tabId, {
           url: p.url,
+          referer,
           title,
           quality: `${p.quality || (p.height ? `${p.height}p` : "MP4")} (Direct MP4)`,
           height: p.height || 0,
@@ -140,35 +164,76 @@ async function fetchVimeoConfig(tabId, configUrl, referer) {
   }
 }
 
+function considerBunnyPlaylist(tabId, url, referer) {
+  if (!MiFoxMedia.isStreamRequest(url)) return;
+  const playlist = MiFoxMedia.bunnyPlaylistUrl(url);
+  if (!playlist || playlist === url.split("#")[0]) return;
+  parseHlsMaster(tabId, playlist, "video", referer);
+}
+
+function addDirectFile(tabId, url, referer) {
+  const kind = MiFoxMedia.mediaPath(url).endsWith(".webm") ? "webm" : "mp4";
+  titleFor(tabId, MiFoxMedia.mediaFileName(url)).then(title => {
+    addVideo(tabId, {
+      url,
+      referer,
+      title,
+      quality: kind === "webm" ? "Direct WEBM" : "Direct MP4",
+      height: 0,
+      kind,
+    });
+  });
+}
+
 browser.webRequest.onBeforeRequest.addListener(
   details => {
-    const { tabId, url, originUrl } = details;
+    const { tabId, url } = details;
     if (tabId < 0) return;
+    const referer = details.documentUrl || details.originUrl || "";
+    const path = MiFoxMedia.mediaPath(url);
 
     if (/^https:\/\/player\.vimeo\.com\/video\/\d+\/config/i.test(url)) {
-      fetchVimeoConfig(tabId, url, originUrl);
+      fetchVimeoConfig(tabId, url, referer);
       return;
     }
 
-    const lower = url.split("?")[0].toLowerCase();
-    if (lower.endsWith(".m3u8")) {
-      parseHlsMaster(tabId, url, "video", originUrl);
+    if (path.endsWith(".m3u8")) {
+      parseHlsMaster(tabId, url, "video", referer);
+      considerBunnyPlaylist(tabId, url, referer);
       return;
     }
 
-    const isFragment =
-      /\/(avf|parcel|range|sep|seg|chunk)\//i.test(lower) || lower.endsWith(".m4s");
-    if (!isFragment && (lower.endsWith(".mp4") || lower.endsWith(".webm"))) {
-      addVideo(tabId, {
-        url,
-        title: lower.split("/").pop() || "video",
-        quality: lower.endsWith(".webm") ? "Direct WEBM" : "Direct MP4",
-        height: 1,
-        kind: lower.endsWith(".webm") ? "webm" : "mp4",
+    if (path.endsWith(".mpd")) {
+      titleFor(tabId, "video").then(title => {
+        addVideo(tabId, {
+          url,
+          referer,
+          title,
+          quality: "DASH",
+          height: 0,
+          kind: "dash",
+          dedupeKey: `dash:${url}`,
+        });
       });
+      considerBunnyPlaylist(tabId, url, referer);
+      return;
     }
+
+    considerBunnyPlaylist(tabId, url, referer);
   },
   { urls: ["<all_urls>"] }
+);
+
+browser.webRequest.onHeadersReceived.addListener(
+  details => {
+    const { tabId, url, statusCode, responseHeaders } = details;
+    if (tabId < 0 || !MiFoxMedia.isDirectMediaUrl(url)) return;
+    if (!MiFoxMedia.isPlayableDirectResponse(statusCode, responseHeaders)) return;
+    const referer = details.documentUrl || details.originUrl || "";
+    addDirectFile(tabId, url, referer);
+  },
+  { urls: ["<all_urls>"] },
+  ["responseHeaders"]
 );
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -184,6 +249,74 @@ browser.tabs.onRemoved.addListener(tabId => {
   tabSeenUrls.delete(tabId);
 });
 
+function isYouTubeUrl(url) {
+  try {
+    const host = new URL(url).hostname;
+    return host === "www.youtube.com" || host === "youtube.com" || host === "m.youtube.com";
+  } catch (e) {
+    return false;
+  }
+}
+
+async function youtubeVideos(tabId) {
+  try {
+    const snap = await browser.tabs.sendMessage(tabId, { type: "youtube-snapshot" });
+    if (snap && Array.isArray(snap.formats)) return MiFoxSabr.listFormats(snap);
+  } catch (e) {}
+  return [];
+}
+
+async function startDownload(msg) {
+  if (msg.kind === "youtube") {
+    let snap;
+    try {
+      snap = await browser.tabs.sendMessage(msg.tabId, { type: "youtube-snapshot" });
+    } catch (e) {
+      throw new Error("Open the video page and try again.");
+    }
+    if (!snap) throw new Error("No video found on this page.");
+    const job = MiFoxSabr.planDownload(snap, msg.formatKey);
+    const pixels = MiFoxSabr.qualityNumber(job.video);
+    const tag = pixels > 1 ? `_${pixels}p` : "";
+    const filename = `${MiFoxSabr.safeBase(snap.title || msg.title)}${tag}.${job.ext}`;
+    if (job.directUrl) {
+      return browser.mifoxFfmpeg.downloadFile(job.directUrl, filename, "https://www.youtube.com/");
+    }
+    return browser.mifoxFfmpeg.downloadYoutube(
+      job.sabrUrl,
+      job.ustreamerConfig,
+      JSON.stringify(job.video),
+      job.audio ? JSON.stringify(job.audio) : "",
+      filename,
+      job.ext
+    );
+  }
+
+  const safeBase =
+    (msg.title || "video")
+      .replace(/\.(mp4|webm|m3u8|mpd)$/i, "")
+      .replace(/[^a-zA-Z0-9._ -]/g, "_")
+      .trim()
+      .slice(0, 80) || "video";
+  const tag = msg.height > 1 ? `_${msg.height}p` : "";
+
+  if (msg.kind === "hls" || msg.kind === "dash") {
+    return browser.mifoxFfmpeg.downloadHls(
+      msg.url,
+      msg.audioUrl,
+      `${safeBase}${tag}.mp4`,
+      msg.referer
+    );
+  }
+
+  const ext = msg.kind === "webm" ? "webm" : "mp4";
+  return browser.mifoxFfmpeg.downloadFile(
+    msg.url,
+    `${safeBase}${tag}.${ext}`,
+    msg.referer
+  );
+}
+
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg.type === "vimeo-config-url" && sender.tab) {
     fetchVimeoConfig(sender.tab.id, msg.url, sender.tab.url);
@@ -194,30 +327,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     return;
   }
   if (msg.type === "get-videos") {
-    return Promise.resolve(tabVideos.get(msg.tabId) || []);
+    return browser.tabs.get(msg.tabId).then(tab => {
+      if (tab && isYouTubeUrl(tab.url || "")) return youtubeVideos(msg.tabId);
+      return tabVideos.get(msg.tabId) || [];
+    }).catch(() => tabVideos.get(msg.tabId) || []);
   }
-  if (msg.type === "download") {
-    const safeBase =
-      (msg.title || "video")
-        .replace(/[^a-zA-Z0-9._ -]/g, "_")
-        .trim()
-        .slice(0, 80) || "video";
-    const tag = msg.height ? `_${msg.height}p` : "";
-
-    if (msg.kind === "hls") {
-      return browser.mifoxFfmpeg.downloadHls(
-        msg.url,
-        msg.audioUrl,
-        `${safeBase}${tag}.mp4`,
-        msg.referer
-      );
-    }
-
-    const ext = msg.kind === "webm" ? "webm" : "mp4";
-    return browser.downloads.download({
-      url: msg.url,
-      filename: `${safeBase}${tag}.${ext}`,
-      saveAs: true,
-    });
-  }
+  if (msg.type === "download") return startDownload(msg);
 });
