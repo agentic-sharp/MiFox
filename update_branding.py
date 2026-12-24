@@ -9,9 +9,7 @@ It also copies mifox/video-downloader into browser/extensions and adds that
 directory to DIRS in browser/extensions/moz.build.
 
 Usage:
-  python3 update_branding.py /path/to/firefox-source
-  # or, if run from inside the source tree:
-  python3 /path/to/update_branding.py .
+  python3 /home/me/Documents/dev/MiFox/mifox/update_branding.py /home/me/Documents/dev/MiFox/firefox
 """
 
 import os

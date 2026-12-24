@@ -1,40 +1,39 @@
-# MiFox branding – single source of truth
+# MiFox
 
-## Files in this folder
+This folder is the code you edit. It holds the product name, the branding script, and the built-in video downloader. Commit and push this repository. It does not contain the Firefox source, so the GitHub repository stays small.
 
-- `product_name.py`  
-  **Edit only this file.** It defines:
-  - `PRODUCT_NAME_SHORT` = "MiFox"
-  - `PRODUCT_NAME_FULL` = "MiFox Browser"
-  - vendor and trademark strings
+The Firefox source is a separate local clone in the sibling `firefox/` folder. Builds run there. That clone is not pushed. Pushing it would put a copy of the Firefox source on GitHub.
 
-- `update_branding.py`  
-  Build-time script. Run it against a Firefox source tree to rewrite the branding locale files and NSIS defines from the values in `product_name.py`. The same run copies `video-downloader/` to `browser/extensions/mifox-video-downloader` and adds `"mifox-video-downloader"` to `DIRS` in `browser/extensions/moz.build`.
+## Files
 
-- `video-downloader/`  
-  Source for the built-in video downloader. The Firefox build does not see it until `update_branding.py` installs it.
+- `product_name.py` defines the short name `MiFox`, the full name `MiFox Browser`, and the vendor and trademark strings.
+- `update_branding.py` writes those names into a Firefox tree. It also copies `video-downloader/` to `browser/extensions/mifox-video-downloader` and adds that directory to `browser/extensions/moz.build`.
+- `video-downloader/` is the built-in video downloader.
 
-## How to use
+## Before a build
 
-1. This repository is intended to become a full Firefox fork. Until the full source is present, the branding tools live under `mifox/`.
+Edit files in this folder. Then apply them onto the Firefox clone:
 
-2. Once the Firefox tree is in place, run:
-   ```bash
-   python3 mifox/update_branding.py .
-   ```
+```bash
+python3 /home/me/Documents/dev/MiFox/mifox/update_branding.py /home/me/Documents/dev/MiFox/firefox
+```
 
-3. The script updates the branding files so that:
-   - short / product name → **MiFox**
-   - full name → **MiFox Browser**
-   - `browser/extensions/moz.build` lists `mifox-video-downloader`
+You do not edit the copy inside `firefox/`, and you do not commit it.
+
+Desktop and Android builds both run inside `firefox/`. Each target keeps its own object directory. Desktop uses `mozconfig-desktop` and `obj-desktop`.
+
+```bash
+cd /home/me/Documents/dev/MiFox/firefox
+MOZCONFIG="$PWD/mozconfig-desktop" ./mach build faster
+MOZCONFIG="$PWD/mozconfig-desktop" ./mach run
+```
+
+## Newer Firefox
+
+Inside `firefox/`, pull from the Mozilla `upstream` remote. Then run `update_branding.py` again.
 
 ## Notes
 
-- This covers the main UI-visible names that flow through Firefox’s branding system.
+- The script covers the main UI-visible names that flow through Firefox’s branding system.
 - Hard-coded “Firefox” strings that do not go through these branding files are left unchanged.
 - Icons, the executable name, and installer artwork are separate and not touched by this script.
-
-## Current values
-
-- Short name: MiFox
-- Full name: MiFox Browser
